@@ -1,0 +1,22 @@
+description: >
+  Report failed deployments as well, so the timeline shows that a rollout never
+  landed instead of staying silent.
+usage:
+  version: 2.1
+  orbs:
+    uptriva: uptriva/monitoring@1.0.0
+  jobs:
+    deploy-production:
+      docker:
+        - image: cimg/base:current
+      steps:
+        - checkout
+        - run: ./deploy.sh
+        - uptriva/notify-deployment:
+            when: on_fail
+            status: failed
+            environment: production
+  workflows:
+    ship:
+      jobs:
+        - deploy-production

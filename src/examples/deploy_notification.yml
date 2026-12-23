@@ -1,0 +1,22 @@
+description: >
+  Report production deployments to Uptriva so deploys appear on the event
+  timeline and event rules can react to them.
+usage:
+  version: 2.1
+  orbs:
+    uptriva: uptriva/monitoring@1.0.0
+  jobs:
+    deploy-production:
+      docker:
+        - image: cimg/base:current
+      steps:
+        - checkout
+        - run: ./deploy.sh
+  workflows:
+    ship:
+      jobs:
+        - deploy-production
+        - uptriva/notify-deployment:
+            environment: production
+            requires:
+              - deploy-production

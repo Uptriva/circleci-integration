@@ -1,0 +1,150 @@
+description: >
+  Reports a deployment to Uptriva as a custom event. The event appears in the
+  status page event log, can fire matching event rules (incidents, alerts,
+  webhooks) and feeds the deploy timeline used by AI incident analysis.
+parameters:
+  api-token:
+    type: env_var_name
+    default: UPTRIVA_API_TOKEN
+    description: Name of the environment variable holding the Uptriva API token (sk_...). Store it in a CircleCI context.
+  status-page-id:
+    type: string
+    default: ""
+    description: ID of the Uptriva status page the deployment belongs to. Falls back to the UPTRIVA_STATUS_PAGE_ID environment variable.
+  environment:
+    type: string
+    default: production
+    description: Deployment environment name such as production or staging.
+  version:
+    type: string
+    default: ""
+    description: Version or commit being deployed. Falls back to CIRCLE_SHA1.
+  status:
+    type: enum
+    enum: [started, success, failed]
+    default: success
+    description: Outcome of the deployment.
+  event-name:
+    type: string
+    default: deploy
+    description: Event name in Uptriva. Event rules match on this name.
+  title:
+    type: string
+    default: ""
+    description: Event title. Defaults to a generated deploy summary.
+  url:
+    type: string
+    default: ""
+    description: URL of the deployed service, if any.
+  classification:
+    type: enum
+    enum: [public, team_only, critical]
+    default: team_only
+    description: Event classification. team_only events stay internal to your team.
+  evaluate-rules:
+    type: boolean
+    default: true
+    description: Evaluate matching event rules for this deployment.
+  monitor-id:
+    type: string
+    default: ""
+    description: Optionally attach the event to a monitor.
+  api-url:
+    type: string
+    default: https://api.uptriva.com
+    description: Uptriva API base URL.
+  fail-on-error:
+    type: boolean
+    default: false
+    description: Fail the job when the notification cannot be delivered.
+steps:
+  - run:
+      name: Report deployment to Uptriva
+      environment:
+        UPT_TOKEN_VAR: << parameters.api-token >>
+        UPT_PAGE_ID: << parameters.status-page-id >>
+        UPT_ENVIRONMENT: << parameters.environment >>
+        UPT_VERSION: << parameters.version >>
+        UPT_STATUS: << parameters.status >>
+        UPT_EVENT_NAME: << parameters.event-name >>
+        UPT_TITLE: << parameters.title >>
+        UPT_URL: << parameters.url >>
+        UPT_CLASSIFICATION: << parameters.classification >>
+        UPT_EVALUATE_RULES: << parameters.evaluate-rules >>
+        UPT_MONITOR_ID: << parameters.monitor-id >>
+        UPT_API_URL: << parameters.api-url >>
+        UPT_FAIL_ON_ERROR: << parameters.fail-on-error >>
+      command: |
+        eval "TOKEN=\${$UPT_TOKEN_VAR:-}"
+        if [ -z "$TOKEN" ]; then
+          echo "uptriva: no API token found in the $UPT_TOKEN_VAR variable. Create a token in the Uptriva dashboard and expose it as $UPT_TOKEN_VAR, usually through a CircleCI context."
+          exit 1
+        fi
+        PAGE_ID="$UPT_PAGE_ID"
+        if [ -z "$PAGE_ID" ]; then
+          PAGE_ID="${UPTRIVA_STATUS_PAGE_ID:-}"
+        fi
+        if [ -z "$PAGE_ID" ]; then
+          echo "uptriva: status page id missing, pass status-page-id or set UPTRIVA_STATUS_PAGE_ID."
+          exit 1
+        fi
+        VERSION="$UPT_VERSION"
+        if [ -z "$VERSION" ]; then
+          VERSION="${CIRCLE_SHA1:-unknown}"
+        fi
+        json_escape() {
+          printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '
+        }
+        payload=$(printf '{"provider":"circleci","environment":"%s","version":"%s","sha":"%s","status":"%s","url":"%s","repository":"%s","branch":"%s","pipeline_url":"%s","workflow_id":"%s","job":"%s","build_number":"%s","actor":"%s"}' \
+          "$(json_escape "$UPT_ENVIRONMENT")" \
+          "$(json_escape "$VERSION")" \
+          "$(json_escape "${CIRCLE_SHA1:-}")" \
+          "$(json_escape "$UPT_STATUS")" \
+          "$(json_escape "$UPT_URL")" \
+          "$(json_escape "${CIRCLE_PROJECT_REPONAME:-}")" \
+          "$(json_escape "${CIRCLE_BRANCH:-}")" \
+          "$(json_escape "${CIRCLE_BUILD_URL:-}")" \
+          "$(json_escape "${CIRCLE_WORKFLOW_ID:-}")" \
+          "$(json_escape "${CIRCLE_JOB:-}")" \
+          "$(json_escape "${CIRCLE_BUILD_NUM:-}")" \
+          "$(json_escape "${CIRCLE_USERNAME:-}")")
+        TITLE="$UPT_TITLE"
+        if [ -z "$TITLE" ]; then
+          SHORT=$(printf '%s' "$VERSION" | cut -c1-12)
+          TITLE="deploy $UPT_ENVIRONMENT"
+          if [ -n "$SHORT" ] && [ "$SHORT" != "unknown" ]; then
+            TITLE="$TITLE $SHORT"
+          fi
+          if [ "$UPT_STATUS" != "success" ]; then
+            TITLE="$TITLE ($UPT_STATUS)"
+          fi
+        fi
+        extra=""
+        if [ -n "$UPT_MONITOR_ID" ]; then
+          extra=",\"monitor_id\":\"$(json_escape "$UPT_MONITOR_ID")\""
+        fi
+        body=$(printf '{"event_name":"%s","title":"%s","classification":"%s","evaluate_rules":%s,"payload":"%s"%s}' \
+          "$(json_escape "$UPT_EVENT_NAME")" \
+          "$(json_escape "$TITLE")" \
+          "$(json_escape "$UPT_CLASSIFICATION")" \
+          "$UPT_EVALUATE_RULES" \
+          "$(json_escape "$payload")" \
+          "$extra")
+        code=$(curl -sS -o /tmp/uptriva-notify-response.json -w '%{http_code}' --max-time 30 \
+          -X POST "$UPT_API_URL/api/v1/uptime/status-pages/$PAGE_ID/events/emit" \
+          -H "Authorization: Bearer $TOKEN" \
+          -H "Content-Type: application/json" \
+          --data "$body") || code="000"
+        if [ "$code" = "200" ] || [ "$code" = "201" ]; then
+          echo "uptriva: deployment recorded ($UPT_ENVIRONMENT, $VERSION)"
+          exit 0
+        fi
+        echo "uptriva: notification failed with HTTP $code"
+        if [ -s /tmp/uptriva-notify-response.json ]; then
+          cat /tmp/uptriva-notify-response.json
+          echo
+        fi
+        if [ "$UPT_FAIL_ON_ERROR" = "true" ]; then
+          exit 1
+        fi
+        echo "uptriva: continuing because fail-on-error is false"

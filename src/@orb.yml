@@ -1,0 +1,8 @@
+version: 2.1
+description: >
+  Report deployments from CircleCI pipelines to Uptriva. Deploy events land on
+  the status page event timeline, can fire event rules for incident automation
+  and feed the deploy correlation in AI incident analysis.
+display:
+  home_url: https://uptriva.com
+  source_url: https://github.com/Uptriva/circleci-integration
