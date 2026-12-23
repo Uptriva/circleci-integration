@@ -21,6 +21,11 @@ workflows:
             - deploy-production
 ```
 
+> The orb is not yet published to the CircleCI registry; namespace
+> registration is pending. This repository is exactly what will be published.
+> Until the registry listing lands, the curl endpoint documented below reports
+> deploys from any CI system with the same connection token.
+
 ## Setup
 
 1. In the Uptriva Connection Hub, add a CI/CD pipeline connection. Uptriva
