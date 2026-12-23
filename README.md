@@ -23,11 +23,12 @@ workflows:
 
 ## Setup
 
-1. Create an API token in the Uptriva dashboard (Settings, API tokens). The
-   token starts with `sk_`.
-2. Add it to CircleCI as the `UPTRIVA_API_TOKEN` environment variable, ideally
-   in a context so every project can share it.
-3. Set `UPTRIVA_STATUS_PAGE_ID` the same way, or pass `status-page-id` directly.
+1. In the Uptriva Connection Hub, add a CI/CD pipeline connection. Uptriva
+   issues a scoped token that starts with `conn_` and can do exactly one thing:
+   report deployments. No account access, no read permissions, revocable per
+   connection.
+2. Add it to CircleCI as the `UPTRIVA_CONNECTION_TOKEN` environment variable,
+   ideally in a context so every project can share it.
 
 That is all. The first deploy after that shows up in your event log.
 
@@ -72,16 +73,13 @@ jobs:
 
 | Parameter | Default | Purpose |
 |---|---|---|
-| `api-token` | `UPTRIVA_API_TOKEN` | env var name holding the token |
-| `status-page-id` | `$UPTRIVA_STATUS_PAGE_ID` | target status page |
+| `connection-token` | `UPTRIVA_CONNECTION_TOKEN` | env var name holding the connection token |
 | `environment` | `production` | deploy environment name |
 | `version` | `$CIRCLE_SHA1` | version or commit |
 | `status` | `success` | `started`, `success` or `failed` |
 | `event-name` | `deploy` | the name event rules match on |
 | `title` | generated | event title |
 | `url` | empty | URL of the deployed service |
-| `classification` | `team_only` | `public`, `team_only` or `critical` |
-| `evaluate-rules` | `true` | fire matching event rules |
 | `monitor-id` | empty | attach the event to a monitor |
 | `api-url` | `https://api.uptriva.com` | API base URL |
 | `fail-on-error` | `false` | fail the job when delivery fails |
@@ -94,6 +92,18 @@ image changed. This orb adds what inventory cannot know: the commit behind it,
 the pipeline URL, who triggered it, and deploys that never reached a container
 at all (serverless, host-level rollouts, failed pipelines). Use both; the events
 complement each other on the same timeline.
+
+## Without the orb
+
+The orb is a thin wrapper over one endpoint. Any CI system can report
+deployments with the same connection token:
+
+```bash
+curl -X POST https://api.uptriva.com/api/v1/uptime/ingest/deploy \
+  -H "Authorization: Bearer $UPTRIVA_CONNECTION_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"environment":"production","sha":"'"$CI_SHA1"'","status":"success"}'
+```
 
 ## Roadmap
 

@@ -5,14 +5,10 @@ parameters:
   executor:
     type: executor
     default: default
-  api-token:
+  connection-token:
     type: env_var_name
-    default: UPTRIVA_API_TOKEN
-    description: Name of the environment variable holding the Uptriva API token (sk_...). Store it in a CircleCI context.
-  status-page-id:
-    type: string
-    default: ""
-    description: ID of the Uptriva status page the deployment belongs to. Falls back to the UPTRIVA_STATUS_PAGE_ID environment variable.
+    default: UPTRIVA_CONNECTION_TOKEN
+    description: Name of the environment variable holding the Uptriva connection token (conn_...). Create a CI connection in the Connection Hub and store its token in a CircleCI context.
   environment:
     type: string
     default: production
@@ -38,15 +34,6 @@ parameters:
     type: string
     default: ""
     description: URL of the deployed service, if any.
-  classification:
-    type: enum
-    enum: [public, team_only, critical]
-    default: team_only
-    description: Event classification. team_only events stay internal to your team.
-  evaluate-rules:
-    type: boolean
-    default: true
-    description: Evaluate matching event rules for this deployment.
   monitor-id:
     type: string
     default: ""
@@ -62,16 +49,13 @@ parameters:
 executor: << parameters.executor >>
 steps:
   - notify-deployment:
-      api-token: << parameters.api-token >>
-      status-page-id: << parameters.status-page-id >>
+      connection-token: << parameters.connection-token >>
       environment: << parameters.environment >>
       version: << parameters.version >>
       status: << parameters.status >>
       event-name: << parameters.event-name >>
       title: << parameters.title >>
       url: << parameters.url >>
-      classification: << parameters.classification >>
-      evaluate-rules: << parameters.evaluate-rules >>
       monitor-id: << parameters.monitor-id >>
       api-url: << parameters.api-url >>
       fail-on-error: << parameters.fail-on-error >>

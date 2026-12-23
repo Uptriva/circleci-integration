@@ -3,14 +3,10 @@ description: >
   status page event log, can fire matching event rules (incidents, alerts,
   webhooks) and feeds the deploy timeline used by AI incident analysis.
 parameters:
-  api-token:
+  connection-token:
     type: env_var_name
-    default: UPTRIVA_API_TOKEN
-    description: Name of the environment variable holding the Uptriva API token (sk_...). Store it in a CircleCI context.
-  status-page-id:
-    type: string
-    default: ""
-    description: ID of the Uptriva status page the deployment belongs to. Falls back to the UPTRIVA_STATUS_PAGE_ID environment variable.
+    default: UPTRIVA_CONNECTION_TOKEN
+    description: Name of the environment variable holding the Uptriva connection token (conn_...). Create a CI connection in the Connection Hub and store its token in a CircleCI context.
   environment:
     type: string
     default: production
@@ -36,15 +32,6 @@ parameters:
     type: string
     default: ""
     description: URL of the deployed service, if any.
-  classification:
-    type: enum
-    enum: [public, team_only, critical]
-    default: team_only
-    description: Event classification. team_only events stay internal to your team.
-  evaluate-rules:
-    type: boolean
-    default: true
-    description: Evaluate matching event rules for this deployment.
   monitor-id:
     type: string
     default: ""
@@ -61,31 +48,20 @@ steps:
   - run:
       name: Report deployment to Uptriva
       environment:
-        UPT_TOKEN_VAR: << parameters.api-token >>
-        UPT_PAGE_ID: << parameters.status-page-id >>
+        UPT_TOKEN_VAR: << parameters.connection-token >>
         UPT_ENVIRONMENT: << parameters.environment >>
         UPT_VERSION: << parameters.version >>
         UPT_STATUS: << parameters.status >>
         UPT_EVENT_NAME: << parameters.event-name >>
         UPT_TITLE: << parameters.title >>
         UPT_URL: << parameters.url >>
-        UPT_CLASSIFICATION: << parameters.classification >>
-        UPT_EVALUATE_RULES: << parameters.evaluate-rules >>
         UPT_MONITOR_ID: << parameters.monitor-id >>
         UPT_API_URL: << parameters.api-url >>
         UPT_FAIL_ON_ERROR: << parameters.fail-on-error >>
       command: |
         eval "TOKEN=\${$UPT_TOKEN_VAR:-}"
         if [ -z "$TOKEN" ]; then
-          echo "uptriva: no API token found in the $UPT_TOKEN_VAR variable. Create a token in the Uptriva dashboard and expose it as $UPT_TOKEN_VAR, usually through a CircleCI context."
-          exit 1
-        fi
-        PAGE_ID="$UPT_PAGE_ID"
-        if [ -z "$PAGE_ID" ]; then
-          PAGE_ID="${UPTRIVA_STATUS_PAGE_ID:-}"
-        fi
-        if [ -z "$PAGE_ID" ]; then
-          echo "uptriva: status page id missing, pass status-page-id or set UPTRIVA_STATUS_PAGE_ID."
+          echo "uptriva: no connection token found in the $UPT_TOKEN_VAR variable. Create a CI connection in the Uptriva Connection Hub and expose its token as $UPT_TOKEN_VAR, usually through a CircleCI context."
           exit 1
         fi
         VERSION="$UPT_VERSION"
@@ -95,7 +71,7 @@ steps:
         json_escape() {
           printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '
         }
-        payload=$(printf '{"provider":"circleci","environment":"%s","version":"%s","sha":"%s","status":"%s","url":"%s","repository":"%s","branch":"%s","pipeline_url":"%s","workflow_id":"%s","job":"%s","build_number":"%s","actor":"%s"}' \
+        body=$(printf '{"provider":"circleci","environment":"%s","version":"%s","sha":"%s","status":"%s","url":"%s","repository":"%s","branch":"%s","pipeline_url":"%s","workflow":"%s","job":"%s","build_number":"%s","actor":"%s","title":"%s","event_name":"%s","monitor_id":"%s"}' \
           "$(json_escape "$UPT_ENVIRONMENT")" \
           "$(json_escape "$VERSION")" \
           "$(json_escape "${CIRCLE_SHA1:-}")" \
@@ -107,31 +83,12 @@ steps:
           "$(json_escape "${CIRCLE_WORKFLOW_ID:-}")" \
           "$(json_escape "${CIRCLE_JOB:-}")" \
           "$(json_escape "${CIRCLE_BUILD_NUM:-}")" \
-          "$(json_escape "${CIRCLE_USERNAME:-}")")
-        TITLE="$UPT_TITLE"
-        if [ -z "$TITLE" ]; then
-          SHORT=$(printf '%s' "$VERSION" | cut -c1-12)
-          TITLE="deploy $UPT_ENVIRONMENT"
-          if [ -n "$SHORT" ] && [ "$SHORT" != "unknown" ]; then
-            TITLE="$TITLE $SHORT"
-          fi
-          if [ "$UPT_STATUS" != "success" ]; then
-            TITLE="$TITLE ($UPT_STATUS)"
-          fi
-        fi
-        extra=""
-        if [ -n "$UPT_MONITOR_ID" ]; then
-          extra=",\"monitor_id\":\"$(json_escape "$UPT_MONITOR_ID")\""
-        fi
-        body=$(printf '{"event_name":"%s","title":"%s","classification":"%s","evaluate_rules":%s,"payload":"%s"%s}' \
+          "$(json_escape "${CIRCLE_USERNAME:-}")" \
+          "$(json_escape "$UPT_TITLE")" \
           "$(json_escape "$UPT_EVENT_NAME")" \
-          "$(json_escape "$TITLE")" \
-          "$(json_escape "$UPT_CLASSIFICATION")" \
-          "$UPT_EVALUATE_RULES" \
-          "$(json_escape "$payload")" \
-          "$extra")
+          "$(json_escape "$UPT_MONITOR_ID")")
         code=$(curl -sS -o /tmp/uptriva-notify-response.json -w '%{http_code}' --max-time 30 \
-          -X POST "$UPT_API_URL/api/v1/uptime/status-pages/$PAGE_ID/events/emit" \
+          -X POST "$UPT_API_URL/api/v1/uptime/ingest/deploy" \
           -H "Authorization: Bearer $TOKEN" \
           -H "Content-Type: application/json" \
           --data "$body") || code="000"
