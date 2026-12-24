@@ -1,0 +1,138 @@
+description: >
+  Triggers post-deploy monitor checks in Uptriva and gates the job on the
+  results. Runs the real probes right after a rollout instead of waiting for
+  the next check interval, then fails the job when a monitor does not come
+  back up.
+parameters:
+  connection-token:
+    type: env_var_name
+    default: UPTRIVA_CONNECTION_TOKEN
+    description: Name of the environment variable holding the Uptriva connection token (conn_...). Use the same CI connection token as notify-deployment.
+  monitor-ids:
+    type: string
+    description: Comma-separated Uptriva monitor IDs to check after the deploy. Find the ID in the monitor URL or list it via the CLI.
+  timeout:
+    type: integer
+    default: 180
+    description: Maximum seconds to wait for all checks to report back.
+  poll-interval:
+    type: integer
+    default: 5
+    description: Seconds between status polls while waiting for results.
+  api-url:
+    type: string
+    default: https://api.uptriva.com
+    description: Uptriva API base URL.
+  fail-on-unhealthy:
+    type: boolean
+    default: true
+    description: Fail the job when any monitor reports a status other than up. Set false to only report the outcome.
+  fail-on-error:
+    type: boolean
+    default: false
+    description: Fail the job when the verify run cannot be created or the wait times out.
+steps:
+  - run:
+      name: Verify deployment health via Uptriva
+      environment:
+        UPT_TOKEN_VAR: << parameters.connection-token >>
+        UPT_MONITOR_IDS: << parameters.monitor-ids >>
+        UPT_TIMEOUT: << parameters.timeout >>
+        UPT_POLL_INTERVAL: << parameters.poll-interval >>
+        UPT_API_URL: << parameters.api-url >>
+        UPT_FAIL_ON_UNHEALTHY: << parameters.fail-on-unhealthy >>
+        UPT_FAIL_ON_ERROR: << parameters.fail-on-error >>
+      command: |
+        eval "TOKEN=\${$UPT_TOKEN_VAR:-}"
+        if [ -z "$TOKEN" ]; then
+          echo "uptriva: no connection token found in the $UPT_TOKEN_VAR variable. Create a CI connection in the Uptriva Connection Hub and expose its token as $UPT_TOKEN_VAR, usually through a CircleCI context."
+          exit 1
+        fi
+        ids_json=""
+        old_ifs=$IFS
+        IFS=','
+        for id in $UPT_MONITOR_IDS; do
+          id=$(printf '%s' "$id" | tr -d ' ')
+          if [ -n "$id" ]; then
+            if [ -n "$ids_json" ]; then
+              ids_json="$ids_json,"
+            fi
+            ids_json="$ids_json\"$id\""
+          fi
+        done
+        IFS=$old_ifs
+        if [ -z "$ids_json" ]; then
+          echo "uptriva: monitor-ids is empty, nothing to verify"
+          exit 1
+        fi
+        code=$(curl -sS -o /tmp/uptriva-verify-run.json -w '%{http_code}' --max-time 30 \
+          -X POST "$UPT_API_URL/api/v1/uptime/ingest/verify" \
+          -H "Authorization: Bearer $TOKEN" \
+          -H "Content-Type: application/json" \
+          --data "{\"monitor_ids\":[$ids_json]}") || code="000"
+        if [ "$code" != "201" ]; then
+          echo "uptriva: verify run could not be started (HTTP $code)"
+          if [ -s /tmp/uptriva-verify-run.json ]; then
+            cat /tmp/uptriva-verify-run.json
+            echo
+          fi
+          if [ "$UPT_FAIL_ON_ERROR" = "true" ]; then
+            exit 1
+          fi
+          echo "uptriva: continuing because fail-on-error is false"
+          exit 0
+        fi
+        run_id=$(sed -n 's/.*"run_id":"\([^"]*\)".*/\1/p' /tmp/uptriva-verify-run.json | head -1)
+        if [ -z "$run_id" ]; then
+          echo "uptriva: verify run started but no run_id was returned"
+          if [ "$UPT_FAIL_ON_ERROR" = "true" ]; then
+            exit 1
+          fi
+          exit 0
+        fi
+        for skipped in $(sed -n 's/.*"skipped":\[//;s/\].*//p' /tmp/uptriva-verify-run.json | tr '}' '\n' | grep monitor_id); do
+          echo "uptriva: skipped $skipped"
+        done
+        deadline=$(( $(date +%s) + UPT_TIMEOUT ))
+        complete=""
+        while [ "$(date +%s)" -lt "$deadline" ]; do
+          sleep "$UPT_POLL_INTERVAL"
+          if curl -sS --max-time 15 -o /tmp/uptriva-verify-status.json \
+            "$UPT_API_URL/api/v1/uptime/ingest/verify/$run_id" \
+            -H "Authorization: Bearer $TOKEN"; then
+            if grep -q '"complete":true' /tmp/uptriva-verify-status.json; then
+              complete="yes"
+              break
+            fi
+          fi
+        done
+        if [ -z "$complete" ]; then
+          echo "uptriva: timed out after ${UPT_TIMEOUT}s waiting for check results"
+          if [ -s /tmp/uptriva-verify-status.json ]; then
+            cat /tmp/uptriva-verify-status.json
+            echo
+          fi
+          if [ "$UPT_FAIL_ON_ERROR" = "true" ]; then
+            exit 1
+          fi
+          echo "uptriva: continuing because fail-on-error is false"
+          exit 0
+        fi
+        sed -n 's/.*"results":\[//;s/\].*//p' /tmp/uptriva-verify-status.json | tr '}' '\n' | while read -r line; do
+          mid=$(printf '%s' "$line" | sed -n 's/.*"monitor_id":"\([^"]*\)".*/\1/p')
+          st=$(printf '%s' "$line" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
+          lat=$(printf '%s' "$line" | sed -n 's/.*"latency_ms":\([0-9]*\).*/\1/p')
+          reg=$(printf '%s' "$line" | sed -n 's/.*"region":"\([^"]*\)".*/\1/p')
+          if [ -n "$mid" ]; then
+            echo "uptriva: $mid [$reg] $st ${lat}ms"
+          fi
+        done
+        if grep -q '"passed":true' /tmp/uptriva-verify-status.json; then
+          echo "uptriva: all monitors are up, deploy verified"
+          exit 0
+        fi
+        echo "uptriva: at least one monitor is not up"
+        if [ "$UPT_FAIL_ON_UNHEALTHY" = "true" ]; then
+          exit 1
+        fi
+        echo "uptriva: continuing because fail-on-unhealthy is false"

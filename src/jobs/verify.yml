@@ -1,0 +1,44 @@
+description: >
+  Run post-deploy monitor checks in Uptriva and gate on their results. Thin
+  job wrapper around the verify command for one-line workflow usage.
+parameters:
+  executor:
+    type: executor
+    default: default
+  connection-token:
+    type: env_var_name
+    default: UPTRIVA_CONNECTION_TOKEN
+    description: Name of the environment variable holding the Uptriva connection token (conn_...). Use the same CI connection token as notify-deployment.
+  monitor-ids:
+    type: string
+    description: Comma-separated Uptriva monitor IDs to check after the deploy.
+  timeout:
+    type: integer
+    default: 180
+    description: Maximum seconds to wait for all checks to report back.
+  poll-interval:
+    type: integer
+    default: 5
+    description: Seconds between status polls while waiting for results.
+  api-url:
+    type: string
+    default: https://api.uptriva.com
+    description: Uptriva API base URL.
+  fail-on-unhealthy:
+    type: boolean
+    default: true
+    description: Fail the job when any monitor reports a status other than up.
+  fail-on-error:
+    type: boolean
+    default: false
+    description: Fail the job when the verify run cannot be created or the wait times out.
+executor: << parameters.executor >>
+steps:
+  - verify:
+      connection-token: << parameters.connection-token >>
+      monitor-ids: << parameters.monitor-ids >>
+      timeout: << parameters.timeout >>
+      poll-interval: << parameters.poll-interval >>
+      api-url: << parameters.api-url >>
+      fail-on-unhealthy: << parameters.fail-on-unhealthy >>
+      fail-on-error: << parameters.fail-on-error >>

@@ -74,7 +74,37 @@ jobs:
           environment: production
 ```
 
+## Gating the pipeline on post-deploy checks
+
+`uptriva/verify` forces an immediate check run on your monitors right after a
+rollout and waits for the results, instead of letting the next scheduled
+interval decide minutes later whether the deploy broke anything.
+
+```yaml
+workflows:
+  ship:
+    jobs:
+      - deploy-production
+      - uptriva/verify:
+          monitor-ids: "8b1d2f9a-1111-4a2b-9c3d-4e5f6a7b8c9d"
+          requires:
+            - deploy-production
+```
+
+When every monitor reports `up`, the step passes and the workflow continues.
+Any `down` or `degraded` result fails the job by default — canary-style
+gating, so a broken rollout stops the pipeline instead of your users finding
+it first. Set `fail-on-unhealthy: false` to only report the outcome.
+
+`monitor-ids` takes a comma-separated list; you find a monitor's ID in its URL
+in the dashboard or via the CLI. Agent- and connection-bound monitors are
+skipped server-side with a reason, since their checks are not queue-driven.
+The same `conn_` token as `notify-deployment` authenticates the request — it
+also only works against monitors on the connection's own status page.
+
 ## Parameters
+
+`uptriva/notify-deployment`:
 
 | Parameter | Default | Purpose |
 |---|---|---|
@@ -89,6 +119,18 @@ jobs:
 | `api-url` | `https://api.uptriva.com` | API base URL |
 | `fail-on-error` | `false` | fail the job when delivery fails |
 
+`uptriva/verify`:
+
+| Parameter | Default | Purpose |
+|---|---|---|
+| `connection-token` | `UPTRIVA_CONNECTION_TOKEN` | env var name holding the connection token |
+| `monitor-ids` | required | comma-separated monitor IDs to check |
+| `timeout` | `180` | max seconds to wait for all results |
+| `poll-interval` | `5` | seconds between status polls |
+| `api-url` | `https://api.uptriva.com` | API base URL |
+| `fail-on-unhealthy` | `true` | fail the job when a monitor is not up |
+| `fail-on-error` | `false` | fail on transport errors or timeout |
+
 ## How this relates to automatic deploy detection
 
 Uptriva already detects container deployments on its own by diffing docker and
@@ -100,22 +142,26 @@ complement each other on the same timeline.
 
 ## Without the orb
 
-The orb is a thin wrapper over one endpoint. Any CI system can report
-deployments with the same connection token:
+The orb is a thin wrapper over two endpoints. Any CI system can report
+deployments and gate on post-deploy checks with the same connection token:
 
 ```bash
 curl -X POST https://api.uptriva.com/api/v1/uptime/ingest/deploy \
   -H "Authorization: Bearer $UPTRIVA_CONNECTION_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"environment":"production","sha":"'"$CI_SHA1"'","status":"success"}'
+
+curl -X POST https://api.uptriva.com/api/v1/uptime/ingest/verify \
+  -H "Authorization: Bearer $UPTRIVA_CONNECTION_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"monitor_ids":["8b1d2f9a-1111-4a2b-9c3d-4e5f6a7b8c9d"]}'
+
+curl https://api.uptriva.com/api/v1/uptime/ingest/verify/<run_id> \
+  -H "Authorization: Bearer $UPTRIVA_CONNECTION_TOKEN"
 ```
 
-## Roadmap
-
-The `verify` command from the integration plan is not in this release. It will
-trigger an immediate check run after a rollout and optionally fail the pipeline
-when your monitors do not come back healthy. It needs a force-check endpoint in
-the Uptriva API first, which is tracked separately.
+The verify POST returns a `run_id`; poll the GET until `complete` is true,
+then `passed` carries the verdict. Runs expire after one hour.
 
 ## License
 

@@ -1,0 +1,27 @@
+description: >
+  Gate a pipeline on real post-deploy checks: report the deploy, then run the
+  monitors that watch the service and fail the workflow if any of them does
+  not come back up.
+usage:
+  version: 2.1
+  orbs:
+    uptriva: uptriva/monitoring@1.0.0
+  jobs:
+    deploy-production:
+      docker:
+        - image: cimg/base:current
+      steps:
+        - checkout
+        - run: ./deploy.sh
+  workflows:
+    ship:
+      jobs:
+        - deploy-production
+        - uptriva/notify-deployment:
+            environment: production
+            requires:
+              - deploy-production
+        - uptriva/verify:
+            monitor-ids: "8b1d2f9a-1111-4a2b-9c3d-4e5f6a7b8c9d"
+            requires:
+              - uptriva/notify-deployment
